@@ -981,7 +981,8 @@ async function ocrRows(file, onProgress) {
 }
 
 const MES_ABR = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-const STMT_AMOUNT = /([+\-−–]?)\s?(?<![\d.,])(\d{1,3}(?:\.\d{3})*,\d{2})(?![\d])\s?(€|EUR)?/gi;
+// Importe: con o sin punto de miles ("1.270,68" o "1270,68"), con signo y/o €
+const STMT_AMOUNT = /([+\-−–]?)\s?(?<![\d.,])(\d{1,3}(?:\.\d{3})+,\d{2}|\d+,\d{2})(?![\d])\s?(€|EUR)?/gi;
 // Texto útil de una fila: quita importes, fechas y restos de iconos (palabras de 1-2 letras sueltas);
 // devuelve '' si no queda ninguna palabra de al menos 3 letras
 function realText(row) {
@@ -1010,26 +1011,38 @@ const cleanDesc = s => s.replace(STMT_AMOUNT, ' ').replace(/[€|>›»•·*_=~
   .replace(/\s{2,}/g, ' ').trim().toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
 // Convierte las filas de una captura en movimientos {date, amount, type, desc}
 function parseStatement(rows) {
-  const out = []; let date = ymd(now()), prevText = '';
-  for (const row of rows) {
-    // Solo cuentan como importe los que llevan signo o símbolo de euro (evita números sueltos y basura de iconos)
+  // Solo cuentan como importe los que llevan signo o símbolo de euro (evita números sueltos y basura de iconos)
+  const info = rows.map(row => {
     const amounts = [...row.matchAll(STMT_AMOUNT)].filter(m => m[1] || m[3]);
+    const signed = amounts.filter(m => m[1]);
     const d = rowDate(row);
-    if (!amounts.length) {
-      if (d && row.length <= 32) date = d;   // cabecera de fecha ("Lunes, 14 dic", "Ayer"…)
-      else if (realText(row)) prevText = row;
+    // Línea de fecha, con o sin saldo (imagin: "16/12/2026   1763,61€")
+    const isDate = !!d && !signed.length && (!amounts.length || !realText(row));
+    return { row, amounts, signed, d, isDate, isTx: !isDate && amounts.length > 0 };
+  });
+  // ¿La fecha va debajo de cada movimiento (imagin) o como cabecera encima?
+  const firstDate = info.findIndex(i => i.isDate), firstTx = info.findIndex(i => i.isTx);
+  const trailing = firstTx >= 0 && firstDate > firstTx;
+  const out = []; let date = null, prevText = '';
+  for (const { row, amounts, signed, d, isDate } of info) {
+    if (isDate) {
+      const last = out[out.length - 1];
+      if (trailing) { if (last && !last.date) last.date = d; } else date = d;
       continue;
     }
-    if (/saldo|disponible|retenid|l[ií]mite/i.test(row)) continue;
-    const a = amounts.find(x => x[1]) || amounts[0];
+    if (!amounts.length) { if (realText(row)) prevText = row; continue; }
+    if (/saldo|disponible|retenid|l[ií]mite/i.test(row) && !signed.length) continue;
+    const a = signed[0] || amounts[0];
     const amount = parseNum(a[2]);
     if (!(amount > 0)) continue;
     let desc = realText(row) || realText(prevText);
     prevText = '';
     if (!desc) continue;                      // fila sin concepto legible: no es un movimiento
     const sign = a[1] ? (a[1] === '+' ? 1 : -1) : 0;
-    out.push({ date: d || date, amount, sign, desc, odd: amount >= 3000 });
+    // Si la fecha va en la línea de debajo (imagin), se rellena al leerla; si hay cabecera previa, se usa esa
+    out.push({ date: d || (trailing ? null : date), amount, sign, desc, odd: amount >= 3000 });
   }
+  out.forEach(r => { r.date = r.date || ymd(now()); });
   return out;
 }
 
@@ -1041,7 +1054,7 @@ const RULES = [
   ['rest', ['restaurante', 'rest ', 'bar ', 'cafe', 'cafeteria', 'burger', 'mcdonald', 'kfc', 'telepizza', 'domino', 'glovo', 'just eat', 'uber eats', 'deliveroo', 'starbucks', 'tagliatella', 'foster', 'vips', 'goiko', 'rodilla', 'montaditos', 'taberna', 'pizzeria', 'kebab', 'sushi', 'cerveceria', 'tasca', 'meson', 'brasa', 'tapas', 'bocateria', 'heladeria', 'churreria', 'pasteleria']],
   ['trans', ['repsol', 'cepsa', 'galp', 'bp ', 'shell', 'petronor', 'ballenoil', 'plenoil', 'gasolinera', 'estacion de servicio', 'renfe', 'metro', 'emt ', 'tmb', 'cabify', 'uber', 'bolt', 'blablacar', 'parking', 'aparcamiento', 'autopista', 'peaje', 'bicing', 'alsa', 'taxi', 'itv', 'taller', 'neumatic', 'moovit', 'free now']],
   ['viajes', ['ryanair', 'vueling', 'iberia', 'air europa', 'easyjet', 'booking', 'airbnb', 'hotel', 'hostal', 'edreams', 'expedia', 'trivago', 'aeropuerto']],
-  ['ocio', ['cine', 'yelmo', 'cinesa', 'kinepolis', 'steam', 'playstation', 'xbox', 'nintendo', 'ticketmaster', 'entradas', 'concierto', 'discoteca', 'pub ', 'copas', 'bolera', 'teatro', 'museo', 'padel', 'karting', 'escape', 'game', 'loteria', 'apuesta']],
+  ['ocio', ['cine', 'club ', 'yelmo', 'cinesa', 'kinepolis', 'steam', 'playstation', 'xbox', 'nintendo', 'ticketmaster', 'entradas', 'concierto', 'discoteca', 'pub ', 'copas', 'bolera', 'teatro', 'museo', 'padel', 'karting', 'escape', 'game', 'loteria', 'apuesta']],
   ['salud', ['farmacia', 'clinica', 'dentista', 'dental', 'sanitas', 'adeslas', 'dkv', 'optica', 'hospital', 'fisio', 'gimnasio', 'gym', 'basic fit', 'basic-fit', 'mcfit', 'anytime', 'altafit', 'dreamfit', 'veterinari', 'psicolog', 'medic']],
   ['hogar', ['ikea', 'leroy', 'bricomart', 'bricor', 'iberdrola', 'endesa', 'naturgy', 'holaluz', 'totalenergies', 'agua', 'aguas', 'canal de isabel', 'movistar', 'vodafone', 'orange', 'digi', 'pepephone', 'lowi', 'masmovil', 'jazztel', 'simyo', 'yoigo', 'o2 ', 'alquiler', 'comunidad', 'seguro', 'mapfre', 'mutua', 'linea directa', 'recibo', 'ferreteria', 'limpieza', 'tintoreria', 'lavanderia', 'butano']],
   ['compras', ['amazon', 'amzn', 'aliexpress', 'zara', 'primark', 'corte ingles', 'decathlon', 'mediamarkt', 'media markt', 'fnac', 'shein', 'h&m', 'h & m', 'pull&bear', 'pull & bear', 'bershka', 'mango', 'worten', 'pccomponentes', 'wallapop', 'vinted', 'temu', 'action', 'tiger', 'normal', 'druni', 'primor', 'sephora', 'apple store', 'stradivarius', 'jd sports', 'foot locker']],
