@@ -1021,8 +1021,10 @@ function parseStatement(rows) {
     return { row, amounts, signed, d, isDate, isTx: !isDate && amounts.length > 0 };
   });
   // ¿La fecha va debajo de cada movimiento (imagin) o como cabecera encima?
-  const firstDate = info.findIndex(i => i.isDate), firstTx = info.findIndex(i => i.isTx);
-  const trailing = firstTx >= 0 && firstDate > firstTx;
+  // Se mira si, tras cada fila con importe, la fecha aparece en la fila siguiente (o la de después, por iconos sueltos)
+  const txIdx = info.map((x, i) => x.isTx ? i : -1).filter(i => i >= 0);
+  const followed = txIdx.filter(i => [1, 2].some(k => info[i + k] && info[i + k].isDate && !info.slice(i + 1, i + k).some(x => x.isTx))).length;
+  const trailing = txIdx.length > 0 && followed * 2 >= txIdx.length;
   const out = []; let date = null, prevText = '';
   for (const { row, amounts, signed, d, isDate } of info) {
     if (isDate) {
@@ -1032,6 +1034,8 @@ function parseStatement(rows) {
     }
     if (!amounts.length) { if (realText(row)) prevText = row; continue; }
     if (/saldo|disponible|retenid|l[ií]mite/i.test(row) && !signed.length) continue;
+    // En el formato de imagin los movimientos siempre llevan signo; un importe sin signo es un saldo mal leído
+    if (trailing && !signed.length) { prevText = ''; continue; }
     const a = signed[0] || amounts[0];
     const amount = parseNum(a[2]);
     if (!(amount > 0)) continue;
@@ -1042,6 +1046,9 @@ function parseStatement(rows) {
     // Si la fecha va en la línea de debajo (imagin), se rellena al leerla; si hay cabecera previa, se usa esa
     out.push({ date: d || (trailing ? null : date), amount, sign, desc, odd: amount >= 3000 });
   }
+  // Formato imagin: un movimiento sin su línea de fecha está cortado por el borde de la captura → se descarta
+  // (saldrá completo en la captura siguiente)
+  if (trailing) return out.filter(r => r.date);
   out.forEach(r => { r.date = r.date || ymd(now()); });
   return out;
 }
@@ -1103,7 +1110,7 @@ async function importStatements(files) {
   }
   // Quitar duplicados (capturas que se solapan) y marcar lo ya importado
   const seen = new Set();
-  found = found.filter(r => { const k = `${r.date}|${r.amount}|${merchantKey(r.desc)}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  found = found.filter(r => { const k = `${r.date}|${r.amount}|${r.sign}|${merchantKey(r.desc).replace(/ /g, "").slice(0, 4)}`; if (seen.has(k)) return false; seen.add(k); return true; });
   if (!found.length) {
     openModal(`<header><h2 class="t-headline">No he encontrado movimientos</h2><button type="button" class="close-btn" data-close aria-label="Cerrar"><span class="icon" aria-hidden="true">close</span></button></header>
       <p class="t-body var">Asegúrate de que la captura muestra la lista de movimientos con sus importes (por ejemplo «-12,50 €»).</p>`);
