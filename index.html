@@ -981,7 +981,14 @@ async function ocrRows(file, onProgress) {
 }
 
 const MES_ABR = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-const STMT_AMOUNT = /([+\-−–]?)\s?(\d{1,3}(?:[.\s]\d{3})*,\d{2})\s?(€|EUR)?/gi;
+const STMT_AMOUNT = /([+\-−–]?)\s?(?<![\d.,])(\d{1,3}(?:\.\d{3})*,\d{2})(?![\d])\s?(€|EUR)?/gi;
+// Texto útil de una fila: quita importes, fechas y restos de iconos (palabras de 1-2 letras sueltas);
+// devuelve '' si no queda ninguna palabra de al menos 3 letras
+function realText(row) {
+  const words = cleanDesc(row || '').split(' ').filter(w => (w.match(/[a-záéíóúñü]/gi) || []).length >= 2 || /^\d{3,}$/.test(w));
+  while (words.length && (words[0].match(/[a-záéíóúñü]/gi) || []).length < 3) words.shift();
+  return words.some(w => (w.match(/[a-záéíóúñü]/gi) || []).length >= 3) ? words.join(' ') : '';
+}
 const strip = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 function rowDate(text) {
   const t = strip(text), today = now();
@@ -1005,22 +1012,23 @@ const cleanDesc = s => s.replace(STMT_AMOUNT, ' ').replace(/[€|>›»•·*_=~
 function parseStatement(rows) {
   const out = []; let date = ymd(now()), prevText = '';
   for (const row of rows) {
-    const amounts = [...row.matchAll(STMT_AMOUNT)];
+    // Solo cuentan como importe los que llevan signo o símbolo de euro (evita números sueltos y basura de iconos)
+    const amounts = [...row.matchAll(STMT_AMOUNT)].filter(m => m[1] || m[3]);
     const d = rowDate(row);
     if (!amounts.length) {
       if (d && row.length <= 32) date = d;   // cabecera de fecha ("Lunes, 14 dic", "Ayer"…)
-      else prevText = row;
+      else if (realText(row)) prevText = row;
       continue;
     }
-    if (/saldo|disponible|retenid|l[ií]mite/i.test(row) && !amounts.some(a => a[1])) continue;
+    if (/saldo|disponible|retenid|l[ií]mite/i.test(row)) continue;
     const a = amounts.find(x => x[1]) || amounts[0];
-    const amount = parseNum(a[2].replace(/\s/g, '.'));
+    const amount = parseNum(a[2]);
     if (!(amount > 0)) continue;
-    let desc = cleanDesc(row);
-    if (desc.replace(/[^a-z]/gi, '').length < 3) desc = cleanDesc(prevText);
+    let desc = realText(row) || realText(prevText);
     prevText = '';
+    if (!desc) continue;                      // fila sin concepto legible: no es un movimiento
     const sign = a[1] ? (a[1] === '+' ? 1 : -1) : 0;
-    out.push({ date: d || date, amount, sign, desc: desc || 'Movimiento' });
+    out.push({ date: d || date, amount, sign, desc, odd: amount >= 3000 });
   }
   return out;
 }
@@ -1049,7 +1057,7 @@ const INCOME_RULES = [
 ];
 const merchantKey = s => strip(s).replace(/\b(compra|pago|tarj(eta)?|tj|en|con|de|del|la|el|recibo|transf(erencia)?|bizum|enviado|recibido|ref|card|visa|mastercard|contactless|apple ?pay|google ?pay)\b/g, ' ')
   .replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
-const SKIP_REASON = { traspaso: 'Traspaso entre tus cuentas (no es gasto)', nomina: 'Nómina: ya se cuenta con tus nóminas', dup: 'Ya importado antes', fijo: 'Ya está en tus gastos fijos' };
+const SKIP_REASON = { traspaso: 'Traspaso entre tus cuentas (no es gasto)', nomina: 'Nómina: ya se cuenta con tus nóminas', dup: 'Ya importado antes', raro: 'Importe muy alto: revisa que esté bien leído', fijo: 'Ya está en tus gastos fijos' };
 function classify(desc, type) {
   const n = ' ' + strip(desc) + ' ', key = merchantKey(desc);
   const learned = (S.rules || {})[key];
@@ -1091,7 +1099,7 @@ async function importStatements(files) {
   const items = found.map(r => {
     const type = r.sign > 0 || (r.sign === 0 && looksIncome(r.desc)) ? 'ingreso' : 'gasto';
     const dup = S.tx.some(t => t.date === r.date && Math.abs(t.amount - r.amount) < 0.005 && (merchantKey(t.note) === merchantKey(r.desc) || t.src === 'extracto'));
-    const cat = dup ? 'skip:dup' : classify(r.desc, type);
+    const cat = dup ? 'skip:dup' : r.odd ? 'skip:raro' : classify(r.desc, type);
     return { id: uid(), date: r.date, amount: r.amount, desc: r.desc, type, cat, suggested: cat };
   }).sort((a, b) => b.date.localeCompare(a.date));
   reviewStatement(items);
