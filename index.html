@@ -1151,9 +1151,10 @@ function reviewStatement(items) {
         <div class="mv-t"><span class="t-title st-desc">${esc(it.desc)}</span><span class="t-body-sm var st-date">${relDay(it.date)}</span></div>
         <span class="t-mono num st-amt">${fmt(it.amount)}</span>
       </div>
-      <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center">
+      <div style="display:grid;grid-template-columns:1fr auto auto;gap:4px;align-items:center">
         ${stmtSelect(it)}
         <button type="button" class="t-label link" data-edit-row style="padding:8px">Editar</button>
+        <button type="button" class="icon-btn" data-del-row aria-label="Quitar este movimiento" style="color:var(--error)"><span class="icon" aria-hidden="true">delete</span></button>
       </div>
       <div class="form st-edit" style="gap:8px" hidden>
         <input class="input" data-k="desc" value="${esc(it.desc)}" aria-label="Concepto">
@@ -1176,6 +1177,14 @@ function reviewStatement(items) {
     card.querySelector('.st-date').textContent = relDay(it.date);
     card.querySelector('.st-amt').textContent = (isIncomeCat(it.cat) ? '+' : '-') + fmt(it.amount);
     $('#st-totals').innerHTML = totals();
+  }));
+  // Quitar un movimiento de la lista (p. ej. porque ya lo tenías apuntado): no se importa ni se aprende de él
+  sheet.querySelectorAll('[data-del-row]').forEach(b => b.addEventListener('click', () => {
+    const card = b.closest('[data-sid]');
+    items.splice(items.findIndex(x => x.id === card.dataset.sid), 1);
+    card.remove();
+    $('#st-totals').innerHTML = totals();
+    toast('Movimiento quitado');
   }));
   sheet.querySelectorAll('[data-edit-row]').forEach(b => b.addEventListener('click', () => {
     const ed = b.closest('[data-sid]').querySelector('.st-edit'); ed.hidden = !ed.hidden; b.textContent = ed.hidden ? 'Editar' : 'Listo';
