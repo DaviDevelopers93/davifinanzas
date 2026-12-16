@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Red+Hat+Mono:wght@500&family=Rubik:wght@500;600;700&display=swap" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&icon_names=add,bolt,calendar_month,celebration,check,chevron_left,chevron_right,close,delete,directions_subway,download,flight,home,laptop_mac,local_activity,medication,nest_eco_leaf,payments,receipt_long,redeem,restaurant,rocket_launch,savings,sell,settings,shopping_bag,shopping_basket,subscriptions,trending_up,upload&display=block" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&icon_names=add,add_photo_alternate,bolt,calendar_month,celebration,check,chevron_left,chevron_right,close,delete,directions_subway,donut_large,download,flight,home,laptop_mac,local_activity,medication,nest_eco_leaf,payments,receipt_long,redeem,restaurant,rocket_launch,savings,sell,settings,shopping_bag,shopping_basket,subscriptions,trending_up,upload&display=block" rel="stylesheet">
 <style>
   /* ===== Tokens del diseño Nido ===== */
   :root {
@@ -144,7 +144,7 @@
 
   nav.bottom { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 390px; background: var(--card);
     border-top: 1px solid var(--outline-variant); padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); z-index: 10; }
-  nav.bottom ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  nav.bottom ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
   nav.bottom button { width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 4px 0; border-radius: 12px;
     color: var(--on-surface-variant); transition: color var(--ease-state); }
   nav.bottom button:hover { color: var(--on-surface); }
@@ -214,6 +214,7 @@
   <ul>
     <li><button data-tab="resumen" type="button"><span class="icon" aria-hidden="true">home</span><span class="t-label">Resumen</span></button></li>
     <li><button data-tab="movs" type="button"><span class="icon" aria-hidden="true">receipt_long</span><span class="t-label">Movimientos</span></button></li>
+    <li><button data-tab="gastos" type="button"><span class="icon" aria-hidden="true">donut_large</span><span class="t-label">Gastos</span></button></li>
     <li><button data-tab="ahorro" type="button"><span class="icon" aria-hidden="true">savings</span><span class="t-label">Ahorro</span></button></li>
   </ul>
 </nav>
@@ -222,6 +223,7 @@
 <div class="toast t-body" id="toast" role="status"></div>
 <input type="file" id="import-file" accept="application/json,.json" hidden>
 <input type="file" id="payslip-file" accept="application/pdf,.pdf" multiple hidden>
+<input type="file" id="stmt-file" accept="image/*" multiple hidden>
 
 <script>
 // ================= Datos =================
@@ -280,6 +282,7 @@ function defaultState() {
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)) || defaultState(); } catch { S = defaultState(); }
 S.payslips = S.payslips || [];
+S.rules = S.rules || {};
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 
 // ================= Cálculos =================
@@ -461,6 +464,7 @@ function viewMovs() {
       </article>
     </section>
     <section>
+      <button type="button" class="btn-outline t-label-lg" data-stmt><span class="icon" aria-hidden="true">add_photo_alternate</span>Importar capturas de imagin</button>
       <div class="sec-head"><h2 class="t-title">Movimientos</h2><span class="t-label var">${txOfMonth(viewMonth).length}</span></div>
       ${chipsHtml(viewMonth)}
       ${movList(viewMonth)}
@@ -491,6 +495,72 @@ function payslipList(list, month) {
     <span class="t-mono num amount var">+${fmt(salaryEstimate())}</span></div></li>`);
   if (!rows.length) return `<ul class="list"><li><div class="empty t-body var" style="justify-content:center">Aún no has subido ninguna nómina.</div></li></ul>`;
   return `<ul class="list">${rows.join('')}</ul>`;
+}
+
+// ================= Resumen de gastos por tipo =================
+const TYPES = [
+  { id: 'comida', n: 'Comida', i: 'restaurant', cats: ['super', 'rest'] },
+  { id: 'fijos', n: 'Gastos fijos', i: 'home', cats: ['hogar', 'subs'], plan: true },
+  { id: 'ocio', n: 'Ocio', i: 'local_activity', cats: ['ocio', 'viajes', 'regalos'] },
+  { id: 'trans', n: 'Transporte', i: 'directions_subway', cats: ['trans'] },
+  { id: 'compras', n: 'Compras', i: 'shopping_bag', cats: ['compras'] },
+  { id: 'salud', n: 'Salud', i: 'medication', cats: ['salud'] },
+  { id: 'negocio', n: 'Mi negocio', i: 'rocket_launch', cats: ['negocio'] },
+  { id: 'otros', n: 'Otros', i: 'receipt_long', cats: ['otros'] },
+];
+function typeTotals(m) {
+  const by = {};
+  txOfMonth(m).filter(t => t.type === 'gasto').forEach(t => by[t.cat] = (by[t.cat] || 0) + t.amount);
+  return TYPES.map(T => {
+    const parts = T.cats.filter(c => by[c]).map(c => ({ n: catOf(c).n, v: by[c] }));
+    if (T.plan) S.settings.fixed.filter(f => f.amount).forEach(f => parts.unshift({ n: f.name || 'Gasto fijo', v: +f.amount, plan: true }));
+    return { ...T, parts, total: parts.reduce((a, p) => a + p.v, 0) };
+  });
+}
+let openType = null;
+function viewGastos() {
+  const m = viewMonth, prev = addMonth(m, -1);
+  const cur = typeTotals(m), before = typeTotals(prev);
+  const hasPrev = txOfMonth(prev).length > 0;
+  const total = cur.reduce((a, t) => a + t.total, 0), inc = income(m);
+  const rows = cur.filter(t => t.total > 0).sort((a, b) => b.total - a.total);
+  const max = Math.max(1, ...rows.map(r => r.total));
+  const delta = t => { const b = before.find(x => x.id === t.id).total; if (!hasPrev || !b) return ''; const p = Math.round((t.total - b) / b * 100); return p === 0 ? '= que el mes pasado' : `${p > 0 ? '▲' : '▼'} ${Math.abs(p)} % vs ${MESES[+prev.slice(5) - 1].slice(0, 3)}`; };
+  // Frases de resumen
+  const tips = [];
+  const varRows = rows.filter(r => r.id !== 'fijos');
+  if (varRows.length) tips.push(`Tu mayor gasto variable es <b>${varRows[0].n.toLowerCase()}</b>: ${fmt0(varRows[0].total)} (${Math.round(varRows[0].total / total * 100)} % del total).`);
+  if (hasPrev) {
+    const ups = rows.map(r => ({ r, d: r.total - before.find(x => x.id === r.id).total })).filter(x => x.r.id !== 'fijos' && x.d > 20).sort((a, b) => b.d - a.d);
+    if (ups.length) tips.push(`Has gastado ${fmt0(ups[0].d)} más en ${ups[0].r.n.toLowerCase()} que el mes pasado.`);
+  }
+  const bal = inc - total;
+  return `
+    <section>
+      <article class="card lg">
+        <header><h1 class="t-title var">Gastos de ${MESES[+m.slice(5) - 1]}</h1><span class="t-label badge ${bal >= 0 ? 'ok' : 'bad'}">${bal >= 0 ? 'Ahorras' : 'Pierdes'} ${fmt0(Math.abs(bal))}</span></header>
+        <p class="t-display num">${fmt(total)}</p>
+        <div class="split">
+          <div class="stack-xs"><span class="t-label var">Ingresos${m === ym(now()) && !hasRealSalary(m) ? ' (estimado)' : ''}</span><span class="t-title num">${fmt(inc)}</span></div>
+          <div class="stack-xs"><span class="t-label var">Movimientos</span><span class="t-title num">${txOfMonth(m).length}</span></div>
+        </div>
+      </article>
+      <button type="button" class="btn-outline t-label-lg" data-stmt><span class="icon" aria-hidden="true">add_photo_alternate</span>Importar capturas de imagin</button>
+    </section>
+    <section aria-label="Gastos por tipo">
+      <div class="sec-head"><h2 class="t-title">Por tipo de gasto</h2><span class="t-label var">Toca para ver el detalle</span></div>
+      ${rows.length ? `<ul class="list">${rows.map(t => `<li><button type="button" data-type="${t.id}" aria-expanded="${openType === t.id}" style="flex-direction:column;align-items:stretch;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+            <div class="mv-l"><span class="mv-ic"><span class="icon" aria-hidden="true">${t.i}</span></span>
+              <div class="mv-t"><span class="t-title">${t.n}</span><span class="t-body-sm var">${Math.round(t.total / total * 100)} %${delta(t) ? ' · ' + delta(t) : ''}</span></div></div>
+            <span class="t-mono num amount">${fmt(t.total)}</span>
+          </div>
+          <div class="progress" style="height:6px" aria-hidden="true"><div style="width:${t.total / max * 100}%"></div></div>
+          ${openType === t.id ? `<div class="stack-xs" style="padding:4px 0 0 52px">${t.parts.sort((a, b) => b.v - a.v).map(p => `<div style="display:flex;justify-content:space-between" class="t-body-sm"><span class="var">${esc(p.n)}${p.plan ? ' (fijo)' : ''}</span><span class="num">${fmt(p.v)}</span></div>`).join('')}</div>` : ''}
+        </button></li>`).join('')}</ul>`
+      : `<ul class="list"><li><div class="empty t-body var" style="justify-content:center">Aún no hay gastos este mes. Importa una captura de imagin o añádelos a mano.</div></li></ul>`}
+    </section>
+    ${tips.length ? `<section><div class="note t-body-sm">${tips.join('<br>')}</div></section>` : ''}`;
 }
 
 function planForm() {
@@ -591,7 +661,7 @@ function render() {
   $('#month-btn').hidden = !on || tab === 'ahorro';
   $('#month-label').textContent = monthShort(viewMonth);
   document.querySelectorAll('nav.bottom button').forEach(b => b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
-  app.innerHTML = !on ? viewOnboarding() : { resumen: viewResumen, movs: viewMovs, ahorro: viewAhorro }[tab]();
+  app.innerHTML = !on ? viewOnboarding() : { resumen: viewResumen, movs: viewMovs, gastos: viewGastos, ahorro: viewAhorro }[tab]();
 }
 function goTab(t) { tab = t; render(); scrollTo(0, 0); }
 
@@ -605,6 +675,8 @@ app.addEventListener('click', e => {
   if (t.dataset.edit) return openTx(S.tx.find(x => x.id === t.dataset.edit));
   if (t.dataset.payslip) return editPayslip(t.dataset.payslip);
   if (t.hasAttribute('data-upload')) return $('#payslip-file').click();
+  if (t.hasAttribute('data-stmt')) return $('#stmt-file').click();
+  if (t.dataset.type) { openType = openType === t.dataset.type ? null : t.dataset.type; return render(); }
   if (t.dataset.dismissPayslip) { S.settings.dismissedPayslip = t.dataset.dismissPayslip; save(); render(); toast('Te lo recordaré el mes que viene'); return; }
   if (t.dataset.filter) { filter = t.dataset.filter; return render(); }
   if (t.dataset.catFilter) { filter = filter === t.dataset.catFilter ? 'Todos' : t.dataset.catFilter; render(); $('#movimientos')?.scrollIntoView({ behavior: 'smooth' }); return; }
@@ -679,9 +751,11 @@ function openTx(tx) {
       <label class="field"><span class="t-label var">Fecha</span><input class="input" id="tx-date" type="date" value="${d.date}" max="${ymd(now())}"></label>
       <button type="submit" class="btn-primary block t-label-lg">${editing ? 'Guardar cambios' : 'Guardar gasto'}</button>
       ${editing ? `<button type="button" class="btn-outline danger t-label-lg" id="tx-del"><span class="icon" aria-hidden="true">delete</span>Eliminar</button>`
-        : `<button type="button" class="t-label link" id="tx-payslip" style="align-self:center;padding:4px 8px">¿Es una nómina o paga extra? Sube el PDF</button>`}
+        : `<button type="button" class="t-label link" id="tx-stmt" style="align-self:center;padding:4px 8px">¿Tienes una captura de imagin? Impórtala</button>
+           <button type="button" class="t-label link" id="tx-payslip" style="align-self:center;padding:4px 8px">¿Es una nómina o paga extra? Sube el PDF</button>`}
     </form>`);
   $('#tx-payslip')?.addEventListener('click', () => { closeModal(); $('#payslip-file').click(); });
+  $('#tx-stmt')?.addEventListener('click', () => { closeModal(); $('#stmt-file').click(); });
   if (!editing) setTimeout(() => $('#tx-amount').focus(), 50);
   $('#tx-form').addEventListener('submit', e => {
     e.preventDefault();
@@ -857,6 +931,244 @@ function editPayslip(id) {
   });
 }
 $('#payslip-file').addEventListener('change', e => { const f = e.target.files; if (f.length) importPayslips(f); e.target.value = ''; });
+
+// ================= Capturas de extractos (imagin u otro banco) =================
+// El texto se lee con OCR dentro del móvil (Tesseract); la imagen no sale del teléfono ni se guarda.
+let ocrWorker;
+const loadScript = src => new Promise((ok, ko) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = ko; document.head.appendChild(s); });
+async function getOcr(onProgress) {
+  if (!ocrWorker) {
+    if (!window.Tesseract) await loadScript('vendor/ocr/tesseract.min.js');
+    const base = new URL('vendor/ocr/', location.href).href;
+    ocrWorker = await Tesseract.createWorker('spa', 1, {
+      workerPath: base + 'worker.min.js', corePath: base, langPath: base.replace(/\/$/, ''), workerBlobURL: false,
+      logger: m => onProgress && onProgress(m),
+    });
+  }
+  return ocrWorker;
+}
+// Escala, pasa a grises y, si la captura es en modo oscuro, invierte colores: mejora mucho el OCR
+async function prepImage(file) {
+  const bmp = await createImageBitmap(file);
+  const scale = bmp.width < 1000 ? 2 : 1;
+  const c = document.createElement('canvas'); c.width = bmp.width * scale; c.height = bmp.height * scale;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, c.width, c.height);
+  const img = g.getImageData(0, 0, c.width, c.height), d = img.data;
+  // Fondo = luminosidad más frecuente; el texto (de cualquier color, también verde o rojo) pasa a negro sobre blanco
+  const L = new Float32Array(d.length / 4), hist = new Uint32Array(256);
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) { L[j] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; hist[L[j] | 0]++; }
+  const bg = hist.indexOf(Math.max(...hist));
+  for (let i = 0, j = 0; i < d.length; i += 4, j++) { const v = 255 - Math.min(255, Math.abs(L[j] - bg) * 3); d[i] = d[i + 1] = d[i + 2] = v; }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+// Devuelve las filas visuales de la captura (palabras agrupadas por altura)
+async function ocrRows(file, onProgress) {
+  const worker = await getOcr(onProgress);
+  const { data } = await worker.recognize(await prepImage(file), {}, { blocks: true });
+  const words = [];
+  (data.blocks || []).forEach(b => (b.paragraphs || []).forEach(p => (p.lines || []).forEach(l => (l.words || []).forEach(w => {
+    if (w.text.trim()) words.push({ t: w.text.trim(), x: w.bbox.x0, x1: w.bbox.x1, y: (w.bbox.y0 + w.bbox.y1) / 2, h: w.bbox.y1 - w.bbox.y0 });
+  }))));
+  if (!words.length) return [];
+  const hs = words.map(w => w.h).sort((a, b) => a - b), tol = hs[Math.floor(hs.length / 2)] * 0.6;
+  const rows = [];
+  words.sort((a, b) => a.y - b.y).forEach(w => {
+    const r = rows.find(r => Math.abs(r.y - w.y) < tol);
+    if (r) { r.words.push(w); r.y = (r.y * (r.words.length - 1) + w.y) / r.words.length; } else rows.push({ y: w.y, words: [w] });
+  });
+  return rows.sort((a, b) => a.y - b.y).map(r => r.words.sort((a, b) => a.x - b.x).map(w => w.t).join(' '));
+}
+
+const MES_ABR = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const STMT_AMOUNT = /([+\-−–]?)\s?(\d{1,3}(?:[.\s]\d{3})*,\d{2})\s?(€|EUR)?/gi;
+const strip = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+function rowDate(text) {
+  const t = strip(text), today = now();
+  const fix = (d, mo, y) => {
+    let year = y ? (y < 100 ? 2000 + y : y) : today.getFullYear();
+    let dt = new Date(year, mo, d);
+    if (!y && dt > today) dt = new Date(year - 1, mo, d);
+    return isNaN(dt) || dt.getMonth() !== mo ? null : ymd(dt);
+  };
+  if (/^\s*hoy\b/.test(t)) return ymd(today);
+  if (/^\s*ayer\b/.test(t)) return ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1));
+  let m = t.match(/\b(\d{1,2})\s*(?:de\s*)?(ene|feb|mar|abr|may|jun|jul|ago|sep|set|oct|nov|dic)[a-z]*\.?(?:\s*(?:de\s*)?(20\d{2}))?/);
+  if (m) return fix(+m[1], MES_ABR.indexOf(m[2] === 'set' ? 'sep' : m[2]), m[3] && +m[3]);
+  m = t.match(/\b(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?\b/);
+  if (m && +m[2] >= 1 && +m[2] <= 12) return fix(+m[1], +m[2] - 1, m[3] && +m[3]);
+  return null;
+}
+const cleanDesc = s => s.replace(STMT_AMOUNT, ' ').replace(/[€|>›»•·*_=~]+/g, ' ').replace(/\b(\d{1,2}[\/.-]\d{1,2}([\/.-]\d{2,4})?|\d{1,2}:\d{2})\b/g, ' ')
+  .replace(/\s{2,}/g, ' ').trim().toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+// Convierte las filas de una captura en movimientos {date, amount, type, desc}
+function parseStatement(rows) {
+  const out = []; let date = ymd(now()), prevText = '';
+  for (const row of rows) {
+    const amounts = [...row.matchAll(STMT_AMOUNT)];
+    const d = rowDate(row);
+    if (!amounts.length) {
+      if (d && row.length <= 32) date = d;   // cabecera de fecha ("Lunes, 14 dic", "Ayer"…)
+      else prevText = row;
+      continue;
+    }
+    if (/saldo|disponible|retenid|l[ií]mite/i.test(row) && !amounts.some(a => a[1])) continue;
+    const a = amounts.find(x => x[1]) || amounts[0];
+    const amount = parseNum(a[2].replace(/\s/g, '.'));
+    if (!(amount > 0)) continue;
+    let desc = cleanDesc(row);
+    if (desc.replace(/[^a-z]/gi, '').length < 3) desc = cleanDesc(prevText);
+    prevText = '';
+    const sign = a[1] ? (a[1] === '+' ? 1 : -1) : 0;
+    out.push({ date: d || date, amount, sign, desc: desc || 'Movimiento' });
+  }
+  return out;
+}
+
+// --- Clasificación automática (reglas + lo que aprende de tus correcciones) ---
+const RULES = [
+  ['skip:traspaso', ['traspaso', 'cuenta propia', 'a mi cuenta', 'de mi cuenta', 'hucha', 'ahorro programado', 'aportacion plan']],
+  ['subs', ['netflix', 'spotify', 'hbo', 'disney', 'prime video', 'amazon prime', 'apple.com', 'apple com', 'icloud', 'youtube', 'dazn', 'movistar plus', 'filmin', 'audible', 'chatgpt', 'openai', 'google one', 'google storage', 'patreon', 'twitch']],
+  ['super', ['mercadona', 'carrefour', 'lidl', 'aldi', 'eroski', 'consum', 'alcampo', 'hipercor', 'supercor', 'bonpreu', 'bon preu', 'condis', 'caprabo', 'ahorramas', 'ahorra mas', 'spar', 'froiz', 'gadis', 'coviran', 'simply', 'dia ', 'supermercado', 'super ', 'fruteria', 'carniceria', 'panaderia', 'mercado']],
+  ['rest', ['restaurante', 'rest ', 'bar ', 'cafe', 'cafeteria', 'burger', 'mcdonald', 'kfc', 'telepizza', 'domino', 'glovo', 'just eat', 'uber eats', 'deliveroo', 'starbucks', 'tagliatella', 'foster', 'vips', 'goiko', 'rodilla', 'montaditos', 'taberna', 'pizzeria', 'kebab', 'sushi', 'cerveceria', 'tasca', 'meson', 'brasa', 'tapas', 'bocateria', 'heladeria', 'churreria', 'pasteleria']],
+  ['trans', ['repsol', 'cepsa', 'galp', 'bp ', 'shell', 'petronor', 'ballenoil', 'plenoil', 'gasolinera', 'estacion de servicio', 'renfe', 'metro', 'emt ', 'tmb', 'cabify', 'uber', 'bolt', 'blablacar', 'parking', 'aparcamiento', 'autopista', 'peaje', 'bicing', 'alsa', 'taxi', 'itv', 'taller', 'neumatic', 'moovit', 'free now']],
+  ['viajes', ['ryanair', 'vueling', 'iberia', 'air europa', 'easyjet', 'booking', 'airbnb', 'hotel', 'hostal', 'edreams', 'expedia', 'trivago', 'aeropuerto']],
+  ['ocio', ['cine', 'yelmo', 'cinesa', 'kinepolis', 'steam', 'playstation', 'xbox', 'nintendo', 'ticketmaster', 'entradas', 'concierto', 'discoteca', 'pub ', 'copas', 'bolera', 'teatro', 'museo', 'padel', 'karting', 'escape', 'game', 'loteria', 'apuesta']],
+  ['salud', ['farmacia', 'clinica', 'dentista', 'dental', 'sanitas', 'adeslas', 'dkv', 'optica', 'hospital', 'fisio', 'gimnasio', 'gym', 'basic fit', 'basic-fit', 'mcfit', 'anytime', 'altafit', 'dreamfit', 'veterinari', 'psicolog', 'medic']],
+  ['hogar', ['ikea', 'leroy', 'bricomart', 'bricor', 'iberdrola', 'endesa', 'naturgy', 'holaluz', 'totalenergies', 'agua', 'aguas', 'canal de isabel', 'movistar', 'vodafone', 'orange', 'digi', 'pepephone', 'lowi', 'masmovil', 'jazztel', 'simyo', 'yoigo', 'o2 ', 'alquiler', 'comunidad', 'seguro', 'mapfre', 'mutua', 'linea directa', 'recibo', 'ferreteria', 'limpieza', 'tintoreria', 'lavanderia', 'butano']],
+  ['compras', ['amazon', 'amzn', 'aliexpress', 'zara', 'primark', 'corte ingles', 'decathlon', 'mediamarkt', 'media markt', 'fnac', 'shein', 'h&m', 'h & m', 'pull&bear', 'pull & bear', 'bershka', 'mango', 'worten', 'pccomponentes', 'wallapop', 'vinted', 'temu', 'action', 'tiger', 'normal', 'druni', 'primor', 'sephora', 'apple store', 'stradivarius', 'jd sports', 'foot locker']],
+  ['negocio', ['hosting', 'dominio', 'godaddy', 'ionos', 'hostinger', 'canva', 'notion', 'github', 'google workspace', 'gsuite', 'cuota autonom', 'seguridad social autonom', 'gestoria', 'asesoria', 'registro mercantil', 'shopify', 'stripe', 'figma', 'adobe']],
+  ['regalos', ['floristeria', 'regalo', 'juguet', 'toys']],
+  ['otros', ['cajero', 'reintegro', 'retirada', 'efectivo', 'comision', 'bizum']],
+];
+const INCOME_RULES = [
+  ['skip:nomina', ['nomina', 'salario', 'haberes', 'paga extra']],
+  ['skip:traspaso', ['traspaso', 'cuenta propia', 'de mi cuenta', 'hucha']],
+  ['venta', ['wallapop', 'vinted', 'venta']],
+  ['freelance', ['factura', 'freelance', 'honorarios']],
+];
+const merchantKey = s => strip(s).replace(/\b(compra|pago|tarj(eta)?|tj|en|con|de|del|la|el|recibo|transf(erencia)?|bizum|enviado|recibido|ref|card|visa|mastercard|contactless|apple ?pay|google ?pay)\b/g, ' ')
+  .replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
+const SKIP_REASON = { traspaso: 'Traspaso entre tus cuentas (no es gasto)', nomina: 'Nómina: ya se cuenta con tus nóminas', dup: 'Ya importado antes', fijo: 'Ya está en tus gastos fijos' };
+function classify(desc, type) {
+  const n = ' ' + strip(desc) + ' ', key = merchantKey(desc);
+  const learned = (S.rules || {})[key];
+  if (learned && (learned.startsWith('skip') || (type === 'ingreso') === isIncomeCat(learned))) return learned;
+  if (type === 'gasto') {
+    const fx = S.settings.fixed.find(f => f.name && strip(f.name).split(/[^a-z]+/).filter(w => w.length >= 4).some(w => n.includes(w)));
+    if (fx) return 'skip:fijo';
+  }
+  // Coincide si alguna palabra del concepto empieza por la clave; las claves con espacio final deben ser palabra completa
+  const hit = k => n.includes(' ' + k.trim() + (k.endsWith(' ') ? ' ' : ''));
+  for (const [cat, kws] of (type === 'ingreso' ? INCOME_RULES : RULES)) if (kws.some(hit)) return cat;
+  return type === 'ingreso' ? 'extra' : 'otros';
+}
+// Para ingresos sin signo: ¿parece un ingreso?
+const looksIncome = d => /nomina|abono|ingreso|recibid|devoluc|reembolso|transferencia de|haberes|salario|intereses/i.test(strip(d));
+
+async function importStatements(files) {
+  files = [...files].filter(f => /^image\//.test(f.type) || /\.(png|jpe?g|heic|webp)$/i.test(f.name));
+  if (!files.length) return toast('Elige capturas de pantalla');
+  const progress = (i, p, msg) => { const el = $('#ocr-progress'); if (el) el.innerHTML = `${msg} · captura ${i + 1} de ${files.length}<div class="progress" style="margin-top:8px"><div style="width:${Math.round(p * 100)}%"></div></div>`; };
+  openModal(`<header><h2 class="t-headline">Leyendo capturas…</h2></header>
+    <p class="t-body-sm var">Se procesan en tu móvil. La primera vez tarda un poco más porque prepara el lector.</p><div class="t-body" id="ocr-progress"></div>`);
+  let found = [];
+  for (let i = 0; i < files.length; i++) {
+    try {
+      progress(i, 0, 'Preparando');
+      const rows = await ocrRows(files[i], m => progress(i, m.progress || 0, m.status === 'recognizing text' ? 'Leyendo texto' : 'Preparando lector'));
+      found.push(...parseStatement(rows));
+    } catch (err) { console.error(err); toast('No se pudo leer una de las capturas'); }
+  }
+  // Quitar duplicados (capturas que se solapan) y marcar lo ya importado
+  const seen = new Set();
+  found = found.filter(r => { const k = `${r.date}|${r.amount}|${merchantKey(r.desc)}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  if (!found.length) {
+    openModal(`<header><h2 class="t-headline">No he encontrado movimientos</h2><button type="button" class="close-btn" data-close aria-label="Cerrar"><span class="icon" aria-hidden="true">close</span></button></header>
+      <p class="t-body var">Asegúrate de que la captura muestra la lista de movimientos con sus importes (por ejemplo «-12,50 €»).</p>`);
+    return;
+  }
+  const items = found.map(r => {
+    const type = r.sign > 0 || (r.sign === 0 && looksIncome(r.desc)) ? 'ingreso' : 'gasto';
+    const dup = S.tx.some(t => t.date === r.date && Math.abs(t.amount - r.amount) < 0.005 && (merchantKey(t.note) === merchantKey(r.desc) || t.src === 'extracto'));
+    const cat = dup ? 'skip:dup' : classify(r.desc, type);
+    return { id: uid(), date: r.date, amount: r.amount, desc: r.desc, type, cat, suggested: cat };
+  }).sort((a, b) => b.date.localeCompare(a.date));
+  reviewStatement(items);
+}
+
+function stmtSelect(it) {
+  const opt = c => `<option value="${c.id}" ${c.id === it.cat ? 'selected' : ''}>${c.n}</option>`;
+  const skipOpt = it.cat.startsWith('skip') ? it.cat : 'skip:no';
+  return `<select class="input" data-k="cat">
+    <optgroup label="Gastos">${CATS.map(opt).join('')}</optgroup>
+    <optgroup label="Ingresos">${INCATS.map(opt).join('')}</optgroup>
+    <option value="${skipOpt}" ${it.cat.startsWith('skip') ? 'selected' : ''}>No importar</option></select>`;
+}
+function reviewStatement(items) {
+  const totals = () => {
+    const inc = items.filter(i => !i.cat.startsWith('skip'));
+    const g = inc.filter(i => !isIncomeCat(i.cat)).reduce((a, i) => a + i.amount, 0), n = inc.filter(i => isIncomeCat(i.cat)).reduce((a, i) => a + i.amount, 0);
+    return `<div class="split" style="border:0;padding:0"><div class="stack-xs"><span class="t-label var">Gastos</span><span class="t-title num">${fmt(g)}</span></div>
+      <div class="stack-xs"><span class="t-label var">Ingresos</span><span class="t-title num c-secondary">${fmt(n)}</span></div></div>
+      <span class="t-body-sm var">${inc.length} de ${items.length} movimientos se importarán.</span>`;
+  };
+  openModal(`
+    <header><h2 class="t-headline">Revisa los movimientos</h2>
+      <button type="button" class="close-btn" data-close aria-label="Cerrar"><span class="icon" aria-hidden="true">close</span></button></header>
+    <article class="card" id="st-totals">${totals()}</article>
+    <p class="t-body-sm var">He clasificado cada movimiento. Cambia lo que no cuadre: aprenderé de tus cambios para la próxima vez.</p>
+    ${items.map(it => `<article class="card" data-sid="${it.id}" style="gap:8px;padding:12px;${it.cat.startsWith('skip') ? 'opacity:.6' : ''}">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+        <div class="mv-t"><span class="t-title st-desc">${esc(it.desc)}</span><span class="t-body-sm var st-date">${relDay(it.date)}</span></div>
+        <span class="t-mono num st-amt">${fmt(it.amount)}</span>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center">
+        ${stmtSelect(it)}
+        <button type="button" class="t-label link" data-edit-row style="padding:8px">Editar</button>
+      </div>
+      <div class="form st-edit" style="gap:8px" hidden>
+        <input class="input" data-k="desc" value="${esc(it.desc)}" aria-label="Concepto">
+        <div class="grid2" style="grid-template-columns:1.1fr .9fr">
+          <input class="input" type="date" data-k="date" value="${it.date}" aria-label="Fecha">
+          <input class="input num" inputmode="decimal" data-k="amount" value="${it.amount.toFixed(2).replace('.', ',')}" aria-label="Importe">
+        </div>
+      </div>
+      ${it.cat.startsWith('skip:') && SKIP_REASON[it.cat.slice(5)] ? `<span class="t-body-sm var">${SKIP_REASON[it.cat.slice(5)]}</span>` : ''}
+    </article>`).join('')}
+    <button type="button" class="btn-primary block t-label-lg" id="st-save">Importar</button>`);
+  sheet.querySelectorAll('[data-sid]').forEach(card => card.addEventListener('change', () => {
+    const it = items.find(x => x.id === card.dataset.sid);
+    it.desc = card.querySelector('[data-k="desc"]').value.trim();
+    it.date = card.querySelector('[data-k="date"]').value || it.date;
+    it.amount = Math.round(parseNum(card.querySelector('[data-k="amount"]').value) * 100) / 100;
+    it.cat = card.querySelector('[data-k="cat"]').value;
+    card.style.opacity = it.cat.startsWith('skip') ? .6 : 1;
+    card.querySelector('.st-desc').textContent = it.desc;
+    card.querySelector('.st-date').textContent = relDay(it.date);
+    card.querySelector('.st-amt').textContent = (isIncomeCat(it.cat) ? '+' : '-') + fmt(it.amount);
+    $('#st-totals').innerHTML = totals();
+  }));
+  sheet.querySelectorAll('[data-edit-row]').forEach(b => b.addEventListener('click', () => {
+    const ed = b.closest('[data-sid]').querySelector('.st-edit'); ed.hidden = !ed.hidden; b.textContent = ed.hidden ? 'Editar' : 'Listo';
+  }));
+  sheet.querySelectorAll('[data-sid]').forEach(card => { const it = items.find(x => x.id === card.dataset.sid); card.querySelector('.st-amt').textContent = (isIncomeCat(it.cat) || it.type === 'ingreso' ? '+' : '-') + fmt(it.amount); });
+  $('#st-save').addEventListener('click', () => {
+    S.rules = S.rules || {};
+    let n = 0;
+    items.forEach(it => {
+      if (it.cat !== it.suggested && it.suggested !== 'skip:dup') S.rules[merchantKey(it.desc)] = it.cat.startsWith('skip') ? 'skip:no' : it.cat;
+      if (it.cat.startsWith('skip') || !(it.amount > 0)) return;
+      S.tx.push({ id: uid(), type: isIncomeCat(it.cat) ? 'ingreso' : 'gasto', amount: it.amount, cat: it.cat, note: it.desc, date: it.date, created: Date.now(), src: 'extracto' });
+      n++;
+    });
+    save(); closeModal();
+    const months = [...new Set(items.filter(i => !i.cat.startsWith('skip')).map(i => i.date.slice(0, 7)))].sort();
+    if (months.length) viewMonth = months[months.length - 1];
+    render(); toast(n ? `${n} movimientos importados` : 'No se ha importado nada');
+  });
+}
+$('#stmt-file').addEventListener('change', e => { const f = e.target.files; if (f.length) importStatements(f); e.target.value = ''; });
 
 render();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
